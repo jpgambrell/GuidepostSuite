@@ -1,0 +1,227 @@
+// Prisma Schema for Guidepost Suite
+// Multi-user project management with Kanban, Docs, and Stories
+
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider = "postgresql"
+  url      = env("DATABASE_URL")
+}
+
+// ============================================================================
+// USER & AUTHENTICATION
+// ============================================================================
+
+model User {
+  id            String    @id @default(cuid())
+  email         String    @unique
+  name          String?
+  password      String    // bcrypt hashed
+  avatar        String?   // URL to avatar image
+  createdAt     DateTime  @default(now())
+  updatedAt     DateTime  @updatedAt
+
+  // Relations
+  boards        Board[]
+  solutions     Solution[]
+  stories       Story[]
+  cards         Card[]    @relation("CardCreator")
+  assignedCards Card[]    @relation("CardAssignee")
+}
+
+// ============================================================================
+// KANBAN BOARD (Phase 1)
+// ============================================================================
+
+model Board {
+  id          String     @id @default(cuid())
+  name        String
+  description String?
+  color       String     @default("#6366f1") // Indigo default
+  createdAt   DateTime   @default(now())
+  updatedAt   DateTime   @updatedAt
+
+  // Relations
+  owner       User       @relation(fields: [ownerId], references: [id], onDelete: Cascade)
+  ownerId     String
+  columns     Column[]
+  swimlanes   Swimlane[]
+}
+
+model Column {
+  id       String  @id @default(cuid())
+  name     String
+  position Int
+  color    String? // Optional column color
+
+  // Relations
+  board    Board   @relation(fields: [boardId], references: [id], onDelete: Cascade)
+  boardId  String
+  cards    Card[]
+
+  @@index([boardId])
+}
+
+model Swimlane {
+  id       String  @id @default(cuid())
+  name     String
+  position Int
+  color    String  @default("#e5e7eb") // Gray default
+
+  // Relations
+  board    Board   @relation(fields: [boardId], references: [id], onDelete: Cascade)
+  boardId  String
+  cards    Card[]
+
+  @@index([boardId])
+}
+
+model Card {
+  id          String    @id @default(cuid())
+  title       String
+  description String?   @db.Text
+  position    Int
+  priority    Priority  @default(MEDIUM)
+  dueDate     DateTime?
+  metadata    Json?     // Flexible extra data
+  createdAt   DateTime  @default(now())
+  updatedAt   DateTime  @updatedAt
+
+  // Relations
+  column      Column    @relation(fields: [columnId], references: [id], onDelete: Cascade)
+  columnId    String
+  swimlane    Swimlane? @relation(fields: [swimlaneId], references: [id], onDelete: SetNull)
+  swimlaneId  String?
+  creator     User      @relation("CardCreator", fields: [creatorId], references: [id])
+  creatorId   String
+  assignee    User?     @relation("CardAssignee", fields: [assigneeId], references: [id])
+  assigneeId  String?
+  story       Story?    @relation(fields: [storyId], references: [id], onDelete: SetNull)
+  storyId     String?   @unique
+
+  @@index([columnId])
+  @@index([swimlaneId])
+}
+
+enum Priority {
+  LOW
+  MEDIUM
+  HIGH
+  URGENT
+}
+
+// ============================================================================
+// SOLUTION DOCUMENTATION (Phase 2)
+// ============================================================================
+
+model Solution {
+  id          String            @id @default(cuid())
+  title       String
+  slug        String            @unique
+  content     Json              // TipTap JSON format
+  published   Boolean           @default(false)
+  createdAt   DateTime          @default(now())
+  updatedAt   DateTime          @updatedAt
+
+  // Relations
+  author      User              @relation(fields: [authorId], references: [id])
+  authorId    String
+  diagrams    Diagram[]
+  versions    SolutionVersion[]
+  stories     Story[]           // Stories that reference this solution
+
+  @@index([authorId])
+}
+
+model Diagram {
+  id         String   @id @default(cuid())
+  name       String
+  type       DiagramType @default(COMPONENT)
+  plantUml   String   @db.Text  // Raw PlantUML code
+  createdAt  DateTime @default(now())
+  updatedAt  DateTime @updatedAt
+
+  // Relations
+  solution   Solution @relation(fields: [solutionId], references: [id], onDelete: Cascade)
+  solutionId String
+
+  @@index([solutionId])
+}
+
+enum DiagramType {
+  COMPONENT
+  SEQUENCE
+  CLASS
+  ACTIVITY
+  STATE
+  USECASE
+  ER
+  OTHER
+}
+
+model SolutionVersion {
+  id         String   @id @default(cuid())
+  content    Json
+  version    Int
+  message    String?  // Version commit message
+  createdAt  DateTime @default(now())
+
+  // Relations
+  solution   Solution @relation(fields: [solutionId], references: [id], onDelete: Cascade)
+  solutionId String
+
+  @@unique([solutionId, version])
+  @@index([solutionId])
+}
+
+// ============================================================================
+// SPRINT & STORY MANAGEMENT (Phase 3)
+// ============================================================================
+
+model Epic {
+  id          String   @id @default(cuid())
+  title       String
+  description String?  @db.Text
+  color       String   @default("#8b5cf6") // Purple default
+  createdAt   DateTime @default(now())
+  updatedAt   DateTime @updatedAt
+
+  // Relations
+  stories     Story[]
+}
+
+model Story {
+  id          String      @id @default(cuid())
+  title       String
+  content     Json        // Rich text with embedded solutions
+  status      StoryStatus @default(BACKLOG)
+  points      Int?        // Story points
+  priority    Priority    @default(MEDIUM)
+  createdAt   DateTime    @default(now())
+  updatedAt   DateTime    @updatedAt
+
+  // Relations
+  author      User        @relation(fields: [authorId], references: [id])
+  authorId    String
+  epic        Epic?       @relation(fields: [epicId], references: [id], onDelete: SetNull)
+  epicId      String?
+  solutions   Solution[]  // Many-to-many link to solutions
+  card        Card?       // One-to-one link to Kanban card
+
+  @@index([authorId])
+  @@index([epicId])
+  @@index([status])
+}
+
+enum StoryStatus {
+  BACKLOG
+  READY
+  IN_SPRINT
+  IN_PROGRESS
+  REVIEW
+  DONE
+  CANCELLED
+}
+
